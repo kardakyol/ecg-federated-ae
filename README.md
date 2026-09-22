@@ -1,8 +1,7 @@
 # Privacy-Preserving Federated Autoencoder for ECG Anomaly Detection on Edge Devices
 
 This repository accompanies the paper *"Privacy-Preserving Federated
-Autoencoder for ECG Anomaly Detection on Edge Devices"*, currently under
-double-blind review at FLTA 2026.
+Autoencoder for ECG Anomaly Detection on Edge Devices"*, accepted at FLTA 2026.
 
 It implements an end-to-end pipeline that combines (i) federated learning
 across ten simulated hospital clients, (ii) client-side differential privacy
