@@ -26,6 +26,7 @@ ecg-federated-ae/
 ├── tests/                # Smoke and VAE unit tests
 ├── training/             # Centralised training loops and ablations
 ├── utils/                # Dataset loaders, reproducibility helpers, CSV logger
+├── LICENSE
 ├── pyproject.toml
 ├── requirements.txt
 └── README.md
@@ -37,13 +38,13 @@ plumbing** in `fl/`, `privacy/`, `quantisation/`, and `evaluation/`, and
 All three autoencoders share a single `BaseAutoencoder` interface
 (`models/base.py`), which is what allows the same Flower client, the same
 Opacus DP-SGD wrapper, and the same INT8 PTQ pipeline to operate on every
-variant unmodified — a property the paper relies on in §IV.B.
+variant unmodified, a property the paper relies on in §IV.B.
 
 ---
 
 ## 2. Installation
 
-Tested with Python 3.10–3.12 on Linux (CUDA 11.8 / 12.1) and macOS
+Tested with Python 3.10-3.12 on Linux (CUDA 11.8 / 12.1) and macOS
 (CPU / MPS). Edge benchmarking targets Raspberry Pi 4 (AArch64,
 Ubuntu Server 22.04).
 
@@ -87,49 +88,43 @@ in this repository**; users must download it from PhysioNet directly.
 #   See: https://physionet.org/content/ptb-xl/1.0.3/
 
 # Step 2. Run the preprocessing pipeline. Applies a 4th-order zero-phase
-#         Butterworth bandpass (0.05–45 Hz) per §IV.A of the paper, a
-#         patient-level 70/15/15 split (seed 42), and per-lead z-score
-#         normalization fitted on the training split only.
+#         Butterworth bandpass (0.05-45 Hz) per §IV.A of the paper, a
+#         patient-level 70/15/15 split (seed 42), and per-lead min-max
+#         scaling fitted on the training split only.
 python scripts/preprocess_ptbxl.py \
     --raw_dir data/ptb-xl-raw \
-    --output_dir data/ptb-xl-zscore \
-    --sampling_rate 100 \
+    --output_dir data/ptb-xl \
     --seed 42
-```
 
-The output is six `.npy` files (`{train,val,test}_{signals,labels}.npy`) with
-signals shaped `(N, 12, 1000)` in `float32`. Subclass labels (MI, STTC, HYP,
-CD) used for the per-class breakdown in §VII.B are produced by
-`scripts/extract_subclass_labels.py`.
-
-After preprocessing, the training set is filtered to the **6,294
-normal-only records** described in §IV.A of the paper.
-
-### 3.2 Re-normalizing pre-existing min-max scaled data
-
-The paper's secondary finding (last paragraph of §I.A) reports that
-switching from per-lead min-max scaling to z-score normalization raised
-centralized ConvAE AUROC from ≈0.55 to 0.795 — normalization choices
-otherwise harmless in supervised settings can be destructive for
-reconstruction-based anomaly scoring. The pipeline therefore adopts z-score
-normalization throughout (§IV.A). If preprocessed splits already exist
-under min-max scaling, `scripts/fix_normalization.py` re-normalizes them in
-place without re-downloading or re-filtering PTB-XL:
-
-```bash
+# Step 3. Apply per-lead z-score normalization (see §3.2). All experiments
+#         in the paper read from data/ptb-xl-zscore.
 python scripts/fix_normalization.py \
     --data_dir   data/ptb-xl \
     --output_dir data/ptb-xl-zscore
 ```
 
-The script computes per-lead mean and standard deviation from the **training
-split only** (matching the "training-set statistics only" wording in
-§IV.A), applies the resulting z-score transform to all three splits,
-persists the fitted statistics as `norm_means.npy` / `norm_stds.npy` for
-downstream inference, and copies any existing subclass labels and client
-splits across to the new directory. New users following §3.1 can skip this
-step — `preprocess_ptbxl.py` already produces z-score-normalized output
-directly.
+Each step writes six `.npy` files (`{train,val,test}_{signals,labels}.npy`)
+with signals shaped `(N, 12, 1000)` in `float32`.
+
+After preprocessing, the training set is filtered to the **6,294
+normal-only records** described in §IV.A of the paper.
+
+### 3.2 Normalization
+
+`scripts/fix_normalization.py` computes per-lead mean and standard deviation
+from the **training split only** (matching the "training-set statistics
+only" wording in §IV.A), applies the resulting z-score transform to all
+three splits, persists the fitted statistics as `norm_means.npy` /
+`norm_stds.npy` for downstream inference, and copies any existing subclass
+labels and client splits across to the new directory. Because min-max
+scaling and z-score normalization are both per-lead affine maps, the
+two-step result is identical to applying z-score normalization to the
+filtered signals directly. The statistics are computed on the pooled
+training data before client partitioning, a preprocessing assumption stated
+in §IV.A of the paper.
+
+Several scripts default to the min-max directory `data/ptb-xl`; pass
+`--data_dir data/ptb-xl-zscore` explicitly, as in the commands below.
 
 ### 3.3 Quick smoke-test without PTB-XL
 
@@ -146,7 +141,12 @@ The experiments are organized to mirror the paper's evaluation axes
 (centralized baseline → Dirichlet client partitioning → federated learning
 → differential privacy → edge quantization → component ablation).
 
-### 4.1 Centralised baseline (Table V, "Local")
+Two federated protocols are used, as described in §IV.A of the paper: the
+architecture comparison (Table V) runs R=50 rounds of E=5 local epochs over
+seeds {42, 123, 456}, and the privacy sweep and component ablation
+(Tables IV and VI) run R=100 rounds of E=1 local epoch over seeds {42, 123}.
+
+### 4.1 Centralised baseline (Table V, "Central.")
 
 ```bash
 # Three seeds (42, 123, 456) for ConvAE and VanillaAE
@@ -154,9 +154,13 @@ python scripts/train_baseline.py --model conv_ae    --data_dir data/ptb-xl-zscor
 python scripts/train_baseline.py --model vanilla_ae --data_dir data/ptb-xl-zscore --all_seeds
 
 # Centralised VAE (separate entry point due to KL annealing schedule and
-# the ReduceLROnPlateau scheduler)
+# the ReduceLROnPlateau scheduler). --data_dir is required: the script
+# defaults to the min-max directory.
 python scripts/run_vae_baseline.py --data_dir data/ptb-xl-zscore
 ```
+
+The centralized VAE sweeps β ∈ {0.1, 0.5, 1.0}; the paper uses β=0.5
+(Table V; Table VI, Cfg. 1).
 
 ### 4.2 Non-IID Dirichlet partitioning across K=10 clients
 
@@ -164,7 +168,7 @@ The paper allocates the 6,294 normal training samples across K=10 clients
 via a Dirichlet draw (α=0.5), producing the 75.7× volume disparity reported
 in §IV.A and §V. This step writes per-client index files
 (`data/ptb-xl-zscore/client_splits/client_{id}_indices.npy`) that are
-consumed by both federated paths in §4.3.
+consumed by both federated paths in §4.3 and §4.4.
 
 ```bash
 python scripts/partition_clients.py \
@@ -174,22 +178,21 @@ python scripts/partition_clients.py \
     --seed        42
 ```
 
-### 4.3 Federated learning (Table V, "Fed."; Table VI, Configs 1–2)
+### 4.3 Federated learning: architecture comparison (Table V, "Fed.")
 
-The default configuration uses K=10 clients, R=50 rounds, E=5 local epochs,
-fixed-rate Adam, and seeds {42, 123, 456}, matching the "Federated learning"
-paragraph of §IV.A and the "Implementation" paragraph of §V.
+The architecture comparison uses K=10 clients, R=50 rounds, E=5 local
+epochs, fixed-rate Adam, and seeds {42, 123, 456}, matching the "Federated
+learning" paragraph of §IV.A and the "Implementation" paragraph of §V.
 
-The federated training loop implements the FedAvg aggregation rule of
-Eq. (1) directly against the Flower client/server interfaces in `fl/`,
-which is the path used to produce the numbers reported in the paper. A
-Flower-simulation entry point is also provided as an independent
-sanity-check; both paths consume the per-client index files written by
-§4.2 and share the same model factory, optimizer schedule, and DP-SGD
-wrapper, so they are functionally equivalent FedAvg implementations.
+`run_federated.py` implements the FedAvg aggregation rule of Eq. (1)
+directly against the Flower client/server interfaces in `fl/`, and is the
+path used to produce Table V. The privacy sweep and component ablation
+(§4.4 and §4.6) run through `fl/flower_server.py`. Both paths consume the
+per-client index files written by §4.2 and share the same model factory,
+optimizer schedule, and DP-SGD wrapper.
 
 ```bash
-# Default FedAvg path (used for the numbers reported in the paper)
+# Architecture comparison (Table V)
 python scripts/run_federated.py --model conv    --data_dir data/ptb-xl-zscore
 python scripts/run_federated.py --model vanilla --data_dir data/ptb-xl-zscore
 python scripts/run_federated.py --model vae     --data_dir data/ptb-xl-zscore
@@ -198,20 +201,27 @@ python scripts/run_federated.py --model vae     --data_dir data/ptb-xl-zscore
 python scripts/run_federated.py --model conv --data_dir data/ptb-xl-zscore --use-flower
 ```
 
-### 4.4 Differential privacy sweep (Table IV, Fig. 3, Fig. 4)
+### 4.4 Differential privacy sweep (Table IV, Fig. 2, Fig. 3)
 
-The ε ∈ {1, 4, 8, 24, ∞} sweep is executed inside `run_federated.py` against
-the Opacus `PrivacyEngine` wrapper in `privacy/dp_sgd.py`. δ is fixed to
-10⁻⁵ and the noise multiplier σ is tuned to hit each target ε after R=50
-rounds, accounted via the Rényi-DP framework. The privacy unit is one ECG
-recording (example-level DP), per the threat model in §VI of the paper.
-Per-class breakdowns (Fig. 4) are produced by:
+The ε ∈ {1, 4, 8, 24, ∞} sweep runs through `fl/flower_server.py` under the
+second protocol (R=100, E=1, seeds {42, 123}), for both `vae` and `conv` and
+for both FP32 and INT8 precision:
 
 ```bash
-python scripts/run_perclass_breakdown.py --data_dir data/ptb-xl-zscore
+# One configuration; repeat for --model {vae, conv},
+# --epsilon {1, 4, 8, 24, inf} and --precision_type {fp32, int8}
+python fl/flower_server.py --model vae --alpha 0.5 --epochs 1 --rounds 100 \
+    --clients 10 --epsilon 4 --precision_type fp32
 ```
 
-### 4.5 INT8 post-training quantization (Table III, Fig. 2)
+DP-SGD uses the Opacus `PrivacyEngine` wrapper in `privacy/dp_sgd.py`. δ is
+fixed to 10⁻⁵ and the noise multiplier σ is tuned to hit each target ε
+after R=100 rounds, accounted via the Rényi-DP framework. The privacy unit
+is one ECG recording (example-level DP), per the threat model in §VI of the
+paper. The `int8` runs at ε=∞ provide the federated FP32 → INT8 comparison
+shown in Fig. 2.
+
+### 4.5 INT8 post-training quantization (Table III)
 
 ```bash
 # Quantize all three architectures and write the cost CSV
@@ -219,29 +229,38 @@ python -m quantisation.ptq --model all --seed 42 --output outputs/quantisation_r
 ```
 
 The script measures FP32 / INT8 model size, FLOPs (via `ptflops`), and CPU
-latency. Raspberry Pi 4 latencies in Table III are obtained by running the
-same script directly on the device after copying the produced
-`outputs/checkpoints/*.pt` files. Energy figures in the paper are computed
+latency. Dynamic PTQ quantizes the fully-connected layers; convolutional
+layers remain in FP32 at inference (§IV.A). INT8 FLOPs are reported equal to
+FP32, since PTQ does not change the architecture. Because size, FLOPs, and
+latency depend only on the architecture, the script instantiates each model
+with random weights and synthetic inputs; detection quality under INT8 is
+evaluated in the federated runs of §4.4. The ConvAE benchmarked in Table III
+is the d=32 variant, as stated in the table caption.
+
+Raspberry Pi 4 latencies in Table III are obtained by running the same
+script directly on the device. Energy figures in the paper are computed
 analytically as *E = P × t<sub>inf</sub>* with *P ≈ 4.0 W* sustained CPU
-load (footnote 2 of §VII.A); direct wattmeter validation is listed as
+load (footnote 1 of §VII.A); direct wattmeter validation is listed as
 future work in §VIII.B.
 
 ### 4.6 Component ablation (Table VI)
 
-The seven-configuration ablation (FL × DP × INT8) is derived from the
-outputs of §4.3–§4.5 and is regenerated by:
+The seven-configuration ablation (FL × DP × INT8) combines the centralized
+VAE baseline of §4.1 (Cfg. 1) with the federated FP32 and INT8 VAE runs of
+§4.4 at ε ∈ {∞, 4, 1} (Cfgs. 2-7), and is regenerated by:
 
 ```bash
 python scripts/run_evaluation.py --results outputs/fl_results.csv --compute_costs
 ```
 
-Note that Table VI uses two seeds {42, 123} rather than three, as
+Note that Tables IV and VI use two seeds {42, 123} rather than three, as
 documented in §VIII.B of the paper.
 
 ### 4.7 Bottleneck ablation (paper §V, "Implementation" paragraph)
 
 Used to justify the *d=128* bottleneck choice for ConvAE referenced in §V
-(ConvAE AUROC scales monotonically from 0.653 at d=8 to 0.771 at d=128):
+(ConvAE AUROC scales monotonically from 0.653 at d=8, through 0.715 at d=32,
+to 0.771 at d=128):
 
 ```bash
 python -m training.ablation_bottleneck --model conv_ae --data_dir data/ptb-xl-zscore
@@ -249,6 +268,21 @@ python -m training.ablation_bottleneck --model conv_ae --data_dir data/ptb-xl-zs
 
 The federated VAE uses the architecture default *d=32*, declared in
 `configs/vae_config.py` and used unchanged in §VII.C and Table VI.
+
+### 4.8 Scripts not used in the paper
+
+The following scripts are retained for reference but do not produce any
+result reported in the paper:
+
+* `scripts/extract_subclass_labels.py`, `scripts/run_perclass_breakdown.py`,
+  and `training/ablation_perClass.py` (per-class analysis). The subclass
+  labels are derived from PTB-XL's `strat_fold` split rather than the
+  patient-level split of §3.1, so they do not align with the test set used
+  in the paper.
+* `scripts/preprocess_raw.py`, an alternative preprocessing pipeline that
+  writes to `data/ptb-xl-clean` with different split sizes.
+* `scripts/res_conv_ae.py`, `scripts/resconvae_max_auroc.py`, and
+  `scripts/convae_ablation.py`, exploratory experiments.
 
 ---
 
@@ -259,21 +293,22 @@ The federated VAE uses the architecture default *d=32*, declared in
   (CPU + CUDA) RNGs and disables cuDNN nondeterminism.
 * Exact bit-level reproducibility under Opacus and the Flower simulation
   backend is **not** guaranteed across CUDA versions; results in the paper
-  are reported as mean ± std over three seeds for that reason.
+  are reported as mean ± std over the seeds stated for each experiment
+  (three for the architecture comparison, two for the privacy sweep and
+  ablation) for that reason.
 * The patient-level 70/15/15 split is deterministic in PTB-XL `patient_id`
   given `--seed 42`.
 * All result CSVs are written under `outputs/` and consumed by
-  `scripts/run_evaluation.py` to produce the figures and tables.
-* With n=3 seeds, formal nonparametric significance testing is uninformative
-  (the minimum achievable Wilcoxon signed-rank p-value is 0.25); the paper
-  therefore reports mean ± std and relies on effect-size magnitude, as
-  discussed in §VIII.B.
-* Table III (compute efficiency) and Table V (architecture comparison)
-  report ConvAE federated AUROC values that differ at the third decimal
-  (0.788 vs. 0.782 ± 0.004). Table III uses the single best-validation-MSE
-  checkpoint that is exported to ONNX/INT8 and benchmarked on the Pi 4,
-  whereas Table V reports the mean over three seeds; the two are
-  consistent within one standard deviation.
+  `scripts/run_evaluation.py` to produce the figures and tables. The CSV
+  logger appends to existing files, so re-running a configuration adds rows
+  rather than replacing them; clear `outputs/` before a fresh reproduction.
+* With at most n=3 seeds per configuration, formal nonparametric
+  significance testing is uninformative (the minimum achievable Wilcoxon
+  signed-rank p-value is 0.25); the paper therefore reports mean ± std and
+  relies on effect-size magnitude, as discussed in §VIII.B.
+* The architecture comparison (Table V; R=50, E=5) and the privacy sweep and
+  ablation (Tables IV and VI; R=100, E=1) use different federated
+  protocols, so their absolute values are not directly comparable (§VII.C).
 
 ---
 
@@ -281,23 +316,23 @@ The federated VAE uses the architecture default *d=32*, declared in
 
 | Paper artifact                               | Script / module                                  |
 | -------------------------------------------- | ------------------------------------------------ |
-| §IV.A Pipeline (Fig. 1 stages)               | `scripts/preprocess_ptbxl.py` → `scripts/partition_clients.py` → `scripts/run_federated.py` → `quantisation/ptq.py` |
+| §IV.A Pipeline (Fig. 1 stages)               | `scripts/preprocess_ptbxl.py` → `scripts/fix_normalization.py` → `scripts/partition_clients.py` → `scripts/run_federated.py` / `fl/flower_server.py` → `quantisation/ptq.py` |
+| §IV.A z-score normalization                  | `scripts/preprocess_ptbxl.py` → `scripts/fix_normalization.py` |
 | §IV.B `BaseAutoencoder` interface            | `models/base.py`, `models/{vanilla_ae,conv_ae,vae}.py` |
-| §V Dataset (PTB-XL one-class framing)        | `scripts/preprocess_ptbxl.py`, `scripts/extract_subclass_labels.py` |
-| §I.A secondary finding (z-score fix)         | `scripts/fix_normalization.py`                   |
+| §V Dataset (PTB-XL one-class framing)        | `scripts/preprocess_ptbxl.py`                    |
 | §V Dirichlet (α=0.5) non-IID partition       | `scripts/partition_clients.py` (run before §4.3) |
 | §VI Threat model (DP scope, privacy unit)    | `privacy/dp_sgd.py`; see §9 of this README       |
-| Fig. 2, Table III INT8 PTQ + Pi 4 latency    | `quantisation/ptq.py`                            |
-| Fig. 3, Table IV DP ε-sweep                  | `scripts/run_federated.py` + `privacy/dp_sgd.py` |
-| Fig. 4 Per-class DP impact                   | `scripts/run_perclass_breakdown.py`              |
-| Table V Architecture comparison (local/fed)  | `scripts/train_baseline.py`, `scripts/run_federated.py` |
+| Table III INT8 PTQ + Pi 4 latency            | `quantisation/ptq.py`                            |
+| Fig. 2 FP32 → INT8 transition (federated)    | `fl/flower_server.py` (`--precision_type fp32` / `int8`) |
+| Fig. 3, Table IV DP ε-sweep                  | `fl/flower_server.py` + `privacy/dp_sgd.py`      |
+| Table V Architecture comparison (central./fed.) | `scripts/train_baseline.py`, `scripts/run_vae_baseline.py`, `scripts/run_federated.py` |
 | Table VI Component ablation (FL × DP × INT8) | `scripts/run_evaluation.py` (consumes CSVs from above) |
 
 ---
 
 ## 7. Edge Deployment (Raspberry Pi 4)
 
-The INT8 checkpoints produced by `quantisation/ptq.py` are PyTorch-native
+The INT8 models produced by `quantisation/ptq.py` are PyTorch-native
 and run unmodified on AArch64. The reference deployment uses:
 
 * Raspberry Pi 4 Model B, 4 GB RAM
@@ -324,23 +359,37 @@ pytest tests/ --cov=. --cov-report=term-missing     # with coverage
 ## 9. Threat Model and Privacy Scope
 
 The deployed mechanism is **example-level differential privacy at the
-client** (local DP). The privacy unit is a single ECG recording.
-Reported ε values are per-client, per-training-run budgets composed over
-all R=50 rounds with δ=10⁻⁵ via the Rényi-DP accountant.
+client**. The privacy unit is a single ECG recording. Reported ε values
+are per-client, per-training-run budgets composed over all R=100 rounds of
+the privacy experiments with δ=10⁻⁵ via the Rényi-DP accountant.
 
 The aggregation server is honest-but-curious; secure aggregation,
 Byzantine robustness, and colluding-majority reconstruction are
-**out of scope** and discussed as future work. The full threat matrix
-(curious server, curious client, network observer, membership-inference
-attacker, gradient-inversion attacker — all mitigated up to the (ε, δ)
-budget; Byzantine clients, colluding majorities, and query-time attackers
-on the deployed edge model — out of scope) is given in §VI of the paper.
+**out of scope** and discussed as future work. The full threat matrix is
+given in §VI of the paper: the curious server, curious client, network
+observer, membership-inference attacker, and gradient-inversion attacker
+are mitigated up to the (ε, δ) budget, while Byzantine clients, colluding
+majorities, and query-time attackers on the deployed edge model are out of
+scope.
 
 ---
 
 ## 10. License and Citation
 
-This source code will be released under the MIT License upon
-de-anonymization (a `LICENSE` file is intentionally omitted during the
-review period). The PTB-XL dataset retains its original
+This source code is released under the MIT License (see `LICENSE`). The
+PTB-XL dataset retains its original
 [ODC-BY 1.0 license](https://physionet.org/content/ptb-xl/1.0.3/).
+
+If you use this code, please cite:
+
+```bibtex
+@inproceedings{akyol2026privacy,
+  title     = {Privacy-Preserving Federated Autoencoder for {ECG} Anomaly Detection on Edge Devices},
+  author    = {Akyol, Kaan Arda and Szel{\k{a}}g, Jakub Kacper and Abadi, Aydin and
+               Alghamdi, Maha and Albalawi, Ghadah and Kaleelullah, Ghouse Ibrahim and
+               Tutus, Hilal and {Al Subaiei}, Sarah and Kapse, Shardul and
+               Raheeb, Syed Mohammed and Ahmed, Mujeeb and Ullah, Rehmat},
+  booktitle = {Proceedings of the 4th International Conference on Federated Learning Technologies and Applications (FLTA)},
+  year      = {2026}
+}
+```
