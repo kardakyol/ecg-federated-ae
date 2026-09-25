@@ -218,9 +218,9 @@ python fl/flower_server.py --model vae --alpha 0.5 --epochs 1 --rounds 100 \
 # outputs/ablation_results.csv.
 ```
 
-DP-SGD uses the Opacus `PrivacyEngine` wrapper in `privacy/dp_sgd.py`. δ is
-fixed to 10⁻⁵ and the noise multiplier σ is tuned to hit each target ε
-after R=100 rounds, accounted via the Rényi-DP framework. The privacy unit
+DP-SGD uses the Opacus `PrivacyEngine` wrapper in `privacy/dp_sgd.py`, with
+δ fixed to 10⁻⁵ and the noise multiplier σ calibrated per client in
+`fl/flower_client.py` via the Opacus Rényi-DP accountant. The privacy unit
 is one ECG recording (example-level DP), per the threat model in §VI of the
 paper. The `int8` runs at ε=∞ provide the federated FP32 → INT8 comparison
 shown in Fig. 2.
@@ -365,8 +365,8 @@ pytest tests/ --cov=. --cov-report=term-missing     # with coverage
 
 The deployed mechanism is **example-level differential privacy at the
 client**. The privacy unit is a single ECG recording. Reported ε values
-are per-client, per-training-run budgets composed over all R=100 rounds of
-the privacy experiments with δ=10⁻⁵ via the Rényi-DP accountant.
+are the target budgets passed to each client, with δ=10⁻⁵; see
+`fl/flower_client.py` for how the noise multiplier is derived from them.
 
 The aggregation server is honest-but-curious; secure aggregation,
 Byzantine robustness, and colluding-majority reconstruction are
