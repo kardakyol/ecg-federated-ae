@@ -47,6 +47,7 @@ pluggy==1.6.0
 propcache==0.4.1
 protobuf==6.33.5
 ptflops==0.7.5
+psutil==7.2.2
 pycparser==3.0
 pycryptodome==3.23.0
 Pygments==2.19.2
