@@ -1,0 +1,41 @@
+cff-version: 1.2.0
+message: If you use this code, please cite the paper below.
+title: "ecg-federated-ae: privacy-preserving federated autoencoder for ECG anomaly detection on edge devices"
+type: software
+license: MIT
+repository-code: https://github.com/kardakyol/ecg-federated-ae
+authors:
+  - {family-names: Akyol, given-names: Kaan Arda}
+  - {family-names: Szeląg, given-names: Jakub Kacper}
+  - {family-names: Abadi, given-names: Aydin}
+  - {family-names: Alghamdi, given-names: Maha}
+  - {family-names: Albalawi, given-names: Ghadah}
+  - {family-names: Kaleelullah, given-names: Ghouse Ibrahim}
+  - {family-names: Tutus, given-names: Hilal}
+  - {family-names: Al Subaiei, given-names: Sarah}
+  - {family-names: Kapse, given-names: Shardul}
+  - {family-names: Raheeb, given-names: Syed Mohammed}
+  - {family-names: Ahmed, given-names: Mujeeb}
+  - {family-names: Ullah, given-names: Rehmat}
+preferred-citation:
+  type: conference-paper
+  title: "Privacy-Preserving Federated Autoencoder for ECG Anomaly Detection on Edge Devices"
+  authors:
+    - {family-names: Akyol, given-names: Kaan Arda}
+    - {family-names: Szeląg, given-names: Jakub Kacper}
+    - {family-names: Abadi, given-names: Aydin}
+    - {family-names: Alghamdi, given-names: Maha}
+    - {family-names: Albalawi, given-names: Ghadah}
+    - {family-names: Kaleelullah, given-names: Ghouse Ibrahim}
+    - {family-names: Tutus, given-names: Hilal}
+    - {family-names: Al Subaiei, given-names: Sarah}
+    - {family-names: Kapse, given-names: Shardul}
+    - {family-names: Raheeb, given-names: Syed Mohammed}
+    - {family-names: Ahmed, given-names: Mujeeb}
+    - {family-names: Ullah, given-names: Rehmat}
+  year: 2026
+  collection-title: Proceedings of the 4th International Conference on Federated Learning Technologies and Applications (FLTA)
+  identifiers:
+    - type: other
+      value: arXiv:2606.11556
+      description: Preprint

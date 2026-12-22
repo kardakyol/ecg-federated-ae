@@ -1,13 +1,37 @@
 # Privacy-Preserving Federated Autoencoder for ECG Anomaly Detection on Edge Devices
 
+[![tests](https://github.com/kardakyol/ecg-federated-ae/actions/workflows/tests.yml/badge.svg)](https://github.com/kardakyol/ecg-federated-ae/actions/workflows/tests.yml)
+[![arXiv](https://img.shields.io/badge/arXiv-2606.11556-b31b1b.svg)](https://arxiv.org/abs/2606.11556)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 This repository accompanies the paper *"Privacy-Preserving Federated
-Autoencoder for ECG Anomaly Detection on Edge Devices"*, accepted at FLTA 2026.
+Autoencoder for ECG Anomaly Detection on Edge Devices"*
+([arXiv:2606.11556](https://arxiv.org/abs/2606.11556)), accepted at FLTA 2026.
 
 It implements an end-to-end pipeline that combines (i) federated learning
 across ten simulated hospital clients, (ii) client-side differential privacy
 via DP-SGD with a Rényi-DP accountant, and (iii) INT8 post-training
 quantization benchmarked on a Raspberry Pi 4. Three autoencoder families are
 evaluated under a shared interface: `VanillaAE`, `ConvAE`, and `VAE`.
+
+### Results at a glance
+
+| Model       | AUROC, federated  | Size, FP32 → INT8   | Raspberry Pi 4 latency, FP32 → INT8 |
+| ----------- | ----------------- | ------------------- | ----------------------------------- |
+| `ConvAE`    | **0.782 ± 0.004** | 5.71 → **2.76 MB**  | 16.9 → **14.1 ms**                  |
+| `VAE`       | 0.761 ± 0.005     | 8.30 → 3.87 MB      | 21.0 → 16.6 ms                      |
+| `VanillaAE` | 0.648 ± 0.000     | 48.07 → 12.07 MB    | 45.2 → 25.2 ms                      |
+
+AUROC on PTB-XL with ten clients, mean ± std over three seeds (Table V); size
+and single-recording CPU latency (Table III). Numbers are from the arXiv
+version. `ConvAE` is the d=128 variant in Table V and the d=32 variant in
+Table III.
+
+* INT8 quantization changes AUROC by at most 0.001 in Table III.
+* DP-SGD is the expensive part: it lowers AUROC to between 0.61 and 0.64
+  (Table IV), depending on the budget.
+* The sizes in Table III are checked by the test suite
+  (`tests/test_quantisation.py`).
 
 ---
 
@@ -23,7 +47,7 @@ ecg-federated-ae/
 ├── privacy/              # Opacus DP-SGD wrapper (Rényi-DP accountant)
 ├── quantisation/         # INT8 post-training quantization + Pi 4 benchmarking
 ├── scripts/              # Top-level entry points (preprocessing, training, eval)
-├── tests/                # Smoke and VAE unit tests
+├── tests/                # Unit tests: metrics, VAE, partitioning, FedAvg, INT8
 ├── training/             # Centralised training loops and ablations
 ├── utils/                # Dataset loaders, reproducibility helpers, CSV logger
 ├── LICENSE
@@ -49,7 +73,8 @@ Tested with Python 3.10-3.12 on Linux (CUDA 11.8 / 12.1) and macOS
 Ubuntu Server 22.04).
 
 ```bash
-#   Download → unzip → cd ecg-federated-ae/
+git clone https://github.com/kardakyol/ecg-federated-ae.git
+cd ecg-federated-ae
 
 # Recommended: isolated environment
 python -m venv .venv
@@ -68,7 +93,7 @@ Optional extras can also be installed individually:
 | ---------- | ------------------------------------- | --------------------------- |
 | `fl`       | `flwr[simulation]`                    | Flower-based FL experiments |
 | `dp`       | `opacus`                              | DP-SGD experiments          |
-| `quant`    | `onnxruntime`                         | INT8 quantization pipeline  |
+| `quant`    | `onnxruntime`, `psutil`               | INT8 quantization pipeline  |
 | `edge`     | `ptflops`                             | FLOPs / edge cost reporting |
 | `dev`      | `pytest`, `pytest-cov`                | Running the test suite      |
 
@@ -355,9 +380,18 @@ validation as future work (§VIII.B).
 ## 8. Tests
 
 ```bash
-pytest tests/                                       # smoke + VAE-specific unit tests
+pytest tests/                                       # runs on a CPU in seconds, no dataset needed
 pytest tests/ --cov=. --cov-report=term-missing     # with coverage
 ```
+
+| File                         | What it checks                                                        |
+| ---------------------------- | --------------------------------------------------------------------- |
+| `tests/test_smoke.py`        | Dataset loaders, metrics, result logging, the shared model interface  |
+| `tests/test_vae.py`          | VAE shapes, loss terms, gradients, anomaly scoring, parameter exchange |
+| `tests/test_federated.py`    | IID and Dirichlet partitions, FedAvg weights, one full round          |
+| `tests/test_quantisation.py` | INT8 sizes of Table III, which layers are quantized, output agreement |
+
+GitHub Actions runs the suite on every push to `main`.
 
 ---
 
